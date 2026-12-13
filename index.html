@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Shilin's qPCR · 原始数据比较分析与科研作图</title>
+  <link rel="stylesheet" href="styles.css?v=5" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon">qPCR</div>
+      <div>
+        <h1 class="brand-title">Shilin's qPCR · 相对定量与统计分析工作台</h1>
+        <p class="brand-sub">支持 QuantStudio / ABI / WellResult CSV / Excel 粘贴或上传 · 内置 2⁻ΔΔCt、t 检验、Wilcoxon、ANOVA 与 Prism 作图</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span class="privacy-pill">纯本地计算 · 数据不上传服务器</span>
+      <button type="button" class="btn btn-sm" id="btnDemoQs">加载 QuantStudio 示例</button>
+      <button type="button" class="btn btn-sm" id="btnDemoTwo">加载双组对比示例</button>
+      <button type="button" class="btn btn-sm btn-ghost" id="btnClear">清空</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <!-- Left Sidebar: Input & Parameters -->
+    <aside class="sidebar">
+      <!-- Step 1: Data Input -->
+      <section class="card">
+        <div class="section-header">
+          <h2 class="section-title"><span class="step-badge">1</span> 粘贴或上传原始 Summary 数据</h2>
+        </div>
+
+        <div class="dropzone" id="dropzone">
+          拖拽文件到此处，或 <strong>点击选择文件</strong> (.xlsx / .csv / .tsv / .txt)
+          <input type="file" id="fileInput" accept=".xlsx,.xls,.csv,.tsv,.txt" hidden />
+        </div>
+
+        <div class="field hidden" id="sheetPickerWrap">
+          <label class="field-label" for="sheetSelect">选择 Excel 工作表 (Sheet)</label>
+          <select class="select" id="sheetSelect"></select>
+        </div>
+
+        <textarea
+          id="rawInput"
+          class="data-textarea"
+          placeholder="直接从 QuantStudio Results/Summary 或 Excel 全选复制粘贴到此处...&#10;&#10;支持：&#10;1) QuantStudio/ABI 导出 (含 * 元数据头、Sample Name、Target Name、CT 等列)&#10;2) 通用长表 (Sample / Group / Gene / Ct)&#10;3) 宽表矩阵 (首列样本，其余列为各基因数值)"
+        ></textarea>
+
+        <div class="input-actions">
+          <span class="hint-text" id="parseStatusText">粘贴数据后将自动解析</span>
+          <button type="button" class="btn btn-primary btn-sm" id="btnParse">解析并分析</button>
+        </div>
+
+        <details class="collapsible" id="colMappingDetails">
+          <summary>列映射微调（自动识别不准时展开）</summary>
+          <div class="grid-2" style="margin-top: 8px;">
+            <div class="field">
+              <label class="field-label" for="mapSample">样本列 (Sample)</label>
+              <select class="select" id="mapSample"></select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="mapGroup">分组列 (Group, 可选)</label>
+              <select class="select" id="mapGroup"></select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="mapTarget">基因列 (Target)</label>
+              <select class="select" id="mapTarget"></select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="mapCt">数值列 (CT / 表达量)</label>
+              <select class="select" id="mapCt"></select>
+            </div>
+          </div>
+          <button type="button" class="btn btn-sm" id="btnApplyMapping" style="margin-top: 4px; width: 100%;">应用列映射</button>
+        </details>
+      </section>
+
+      <!-- Step 2: Normalization & Groups -->
+      <section class="card" id="normCard">
+        <div class="section-header">
+          <h2 class="section-title"><span class="step-badge">2</span> 定量计算与分组设置</h2>
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="calcMode">定量计算模式</label>
+          <select class="select" id="calcMode">
+            <option value="ddct">2⁻ΔΔCt 相对定量 (以对照组为 1)</option>
+            <option value="dct">2⁻ΔCt 相对丰度 (仅扣除内参)</option>
+            <option value="direct">直接比较模式 (输入已是 ΔCt 或相对表达量)</option>
+          </select>
+        </div>
+
+        <div class="field" id="refGenesField">
+          <label class="field-label">内参基因 (Reference / Housekeeping Gene，可多选取均值)</label>
+          <div class="chip-group" id="refGenesChips">
+            <span class="hint-text">请先输入数据</span>
+          </div>
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="controlGroupSelect">对照组 / 校准组 (Control / Calibrator)</label>
+          <select class="select" id="controlGroupSelect"></select>
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="groupOrderInput">分组显示顺序 (逗号分隔，自动同步)</label>
+          <input type="text" class="input" id="groupOrderInput" placeholder="例如: Ctrl, Model, Drug" />
+        </div>
+
+        <label class="checkbox-row">
+          <input type="checkbox" id="chkExcludeNtc" checked />
+          自动排除 NTC 阴性对照孔
+        </label>
+        <label class="checkbox-row">
+          <input type="checkbox" id="chkExcludeOmit" checked />
+          自动排除 Omit = TRUE 的孔
+        </label>
+
+        <details class="collapsible" id="groupEditorDetails">
+          <summary>样本分组微调（已自动从样本名识别组别）</summary>
+          <p class="hint-text">若部分样本名无法自动归组，可在此直接修改该样本所属组别：</p>
+          <div class="group-editor-list" id="groupEditorList"></div>
+        </details>
+      </section>
+
+      <!-- Step 3: Statistical Test -->
+      <section class="card">
+        <div class="section-header">
+          <h2 class="section-title"><span class="step-badge">3</span> 统计检验方法</h2>
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="testMethod">检验方法</label>
+          <select class="select" id="testMethod">
+            <option value="welch">Welch's t-test (异方差双样本 t 检验 · 推荐默认)</option>
+            <option value="student">Student's t-test (等方差双样本 t 检验)</option>
+            <option value="wilcoxon">Wilcoxon rank-sum / Mann-Whitney U (非参数秩和检验)</option>
+            <option value="paired_t">Paired t-test (配对 t 检验)</option>
+            <option value="paired_wilcoxon">Wilcoxon signed-rank (配对非参数符号秩)</option>
+            <option value="anova_student">One-way ANOVA + 两两 t 检验</option>
+            <option value="kruskal_dunn">Kruskal-Wallis + Dunn's 事后检验</option>
+            <option value="auto">智能推荐 (Auto: 按样本量与方差齐性自动选择)</option>
+          </select>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label class="field-label" for="comparisonMode">比较范围</label>
+            <select class="select" id="comparisonMode">
+              <option value="vs_control">各组 vs 对照组</option>
+              <option value="all_pairs">全两两比较</option>
+            </select>
+          </div>
+          <div class="field">
+            <label class="field-label" for="pAdjust">多重比较校正</label>
+            <select class="select" id="pAdjust">
+              <option value="BH">BH-FDR</option>
+              <option value="holm">Holm</option>
+              <option value="bonferroni">Bonferroni</option>
+              <option value="none">不校正 (Raw p)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field" id="testScaleField">
+          <label class="field-label" for="testScale">假设检验尺度</label>
+          <select class="select" id="testScale">
+            <option value="linear">2⁻ΔΔCt 相对表达量 (线性尺度 · 与 GraphPad Prism 一致)</option>
+            <option value="log2">-ΔΔCt (log2 尺度 · 更接近正态分布)</option>
+          </select>
+        </div>
+      </section>
+    </aside>
+
+    <!-- Right Workspace: Results & Plots -->
+    <section class="main-area">
+      <!-- KPI Strip -->
+      <div class="kpi-strip">
+        <div class="kpi-card">
+          <div class="kpi-label">生物学样本数</div>
+          <div class="kpi-value num" id="kpiSamples">0</div>
+          <div class="kpi-sub" id="kpiGroupsSub">0 个分组</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">目的基因数</div>
+          <div class="kpi-value num" id="kpiTargets">0</div>
+          <div class="kpi-sub" id="kpiRefSub">内参: -</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">组间对比总数</div>
+          <div class="kpi-value num" id="kpiComparisons">0</div>
+          <div class="kpi-sub" id="kpiTestSub">-</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">显著差异 (p &lt; 0.05)</div>
+          <div class="kpi-value num" id="kpiSig">0</div>
+          <div class="kpi-sub">基于当前校正设置</div>
+        </div>
+      </div>
+
+      <!-- Warnings / Errors -->
+      <div id="alertBox" class="hidden"></div>
+
+      <!-- Main Tabbed Panel -->
+      <div class="card">
+        <div class="tabs-bar">
+          <div class="tabs" role="tablist">
+            <button type="button" class="tab-btn active" data-tab="tabStats">统计对比结果</button>
+            <button type="button" class="tab-btn" data-tab="tabPlot">可视化作图</button>
+            <button type="button" class="tab-btn" data-tab="tabSamples">样本定量明细</button>
+            <button type="button" class="tab-btn" data-tab="tabQc">技术复孔质控 (QC) <span id="qcTabBadge" class="qc-badge hidden"></span></button>
+          </div>
+          <div class="topbar-actions">
+            <button type="button" class="btn btn-sm" id="btnCopyStats">复制统计表</button>
+            <button type="button" class="btn btn-sm" id="btnExportStatsCsv">导出统计 CSV</button>
+          </div>
+        </div>
+
+        <!-- Tab 1: Statistical Comparisons -->
+        <div id="tabStats" class="tab-panel active">
+          <div id="statsEmpty" class="empty-state">
+            请在左侧粘贴 qPCR 原始 summary 数据，或点击右上角 <strong>“加载 QuantStudio 示例”</strong> 立即体验。
+          </div>
+
+          <div id="statsContent" class="hidden">
+            <div class="table-toolbar">
+              <h3 class="table-title">两两比较统计检验结果</h3>
+              <span class="hint-text" id="statsLegend">注：* p&lt;0.05, ** p&lt;0.01, *** p&lt;0.001, **** p&lt;0.0001, ns 无显著性</span>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table" id="compTable">
+                <thead>
+                  <tr>
+                    <th>目的基因</th>
+                    <th>比较组别 (Group 1 vs Group 2)</th>
+                    <th class="num">样本数 (n1 / n2)</th>
+                    <th class="num">Mean ± SD (G1 vs G2)</th>
+                    <th class="num">Fold Change (G2/G1)</th>
+                    <th class="num">log2(FC)</th>
+                    <th>检验方法</th>
+                    <th class="num">统计量</th>
+                    <th class="num">Raw p</th>
+                    <th class="num">Adj. p</th>
+                    <th>显著性</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+
+            <div id="omnibusSection" class="hidden">
+              <div class="table-toolbar">
+                <h3 class="table-title">多组整体检验 (Omnibus Test)</h3>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table" id="omnibusTable">
+                  <thead>
+                    <tr>
+                      <th>目的基因</th>
+                      <th class="num">ANOVA F (df1, df2)</th>
+                      <th class="num">ANOVA p</th>
+                      <th>ANOVA 显著性</th>
+                      <th class="num">Kruskal-Wallis H (df)</th>
+                      <th class="num">Kruskal-Wallis p</th>
+                      <th>KW 显著性</th>
+                    </tr>
+                  </thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="table-toolbar">
+              <h3 class="table-title">各组描述性统计汇总</h3>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table" id="descTable">
+                <thead>
+                  <tr>
+                    <th>目的基因</th>
+                    <th>分组</th>
+                    <th class="num">n</th>
+                    <th class="num">Mean</th>
+                    <th class="num">SD</th>
+                    <th class="num">SEM</th>
+                    <th class="num">Median (Q1–Q3)</th>
+                    <th class="num">Fold Change</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 2: Plot -->
+        <div id="tabPlot" class="tab-panel">
+          <div class="plot-controls">
+            <div class="plot-control-item">
+              <label for="plotType">图表类型</label>
+              <select id="plotType">
+                <option value="bar">柱状图 + 散点 (Bar + Dots)</option>
+                <option value="box">箱线图 + 散点 (Box + Dots)</option>
+              </select>
+            </div>
+            <div class="plot-control-item">
+              <label for="plotError">误差棒</label>
+              <select id="plotError">
+                <option value="sd">Mean ± SD</option>
+                <option value="sem">Mean ± SEM</option>
+              </select>
+            </div>
+            <div class="plot-control-item">
+              <label for="plotSigStyle">显著性显示</label>
+              <select id="plotSigStyle">
+                <option value="stars">星号 (* / ** / ***)</option>
+                <option value="pvalue">精确 p 值</option>
+              </select>
+            </div>
+            <div class="plot-control-item">
+              <label for="plotPalette">配色方案 (最多8组)</label>
+              <select id="plotPalette">
+                <option value="cell_morandi" selected>Cell 莫兰迪 8色 (Prism 风格)</option>
+                <option value="npg">Nature (NPG)</option>
+                <option value="lancet">Lancet</option>
+                <option value="okabe">Okabe-Ito (色盲友好)</option>
+                <option value="mono">黑白期刊风</option>
+              </select>
+            </div>
+            <div class="plot-control-item">
+              <label for="plotCols">每行分面数</label>
+              <select id="plotCols">
+                <option value="3">3 列</option>
+                <option value="2">2 列</option>
+                <option value="1">1 列 (大图)</option>
+              </select>
+            </div>
+            <div class="plot-control-item" style="min-width: 210px;">
+              <label for="plotYLabelPreset">Y 轴标题 (Y-axis Label)</label>
+              <select id="plotYLabelPreset">
+                <option value="auto">智能匹配 (mRNA / 16S丰度)</option>
+                <option value="Relative mRNA Expression (Fold change)">Relative mRNA Expression (Fold change)</option>
+                <option value="Relative Abundance (Fold change)">Relative Abundance (Fold change)</option>
+                <option value="Relative Expression (2⁻ΔΔCt)">Relative Expression (2⁻ΔΔCt)</option>
+                <option value="Relative Abundance (2⁻ΔCt)">Relative Abundance (2⁻ΔCt)</option>
+                <option value="custom">自定义文本...</option>
+              </select>
+              <input type="text" id="plotYLabelCustom" class="input hidden" placeholder="输入自定义 Y 轴标题..." style="margin-top:4px;padding:4px 7px;font-size:12px;" />
+            </div>
+            <div class="plot-control-item" style="justify-content: flex-end;">
+              <label class="checkbox-row"><input type="checkbox" id="plotShowPoints" checked /> 显示散点</label>
+              <label class="checkbox-row"><input type="checkbox" id="plotShowNs" /> 显示 ns</label>
+            </div>
+            <div style="margin-left: auto; display: flex; gap: 8px; align-items: center;">
+              <button type="button" class="btn btn-sm" id="btnExportSvg">导出 SVG (矢量)</button>
+              <button type="button" class="btn btn-primary btn-sm" id="btnExportPng">导出 PNG (高清)</button>
+            </div>
+          </div>
+
+          <div class="field" style="margin-bottom: 10px;">
+            <span class="field-label" style="display: inline-block; margin-right: 8px;">显示基因：</span>
+            <div class="chip-group" id="plotGeneChips" style="display: inline-flex;"></div>
+          </div>
+
+          <div class="chart-container" id="chartContainer">
+            <div class="empty-state">解析数据后将在此生成可导出的科研图表</div>
+          </div>
+        </div>
+
+        <!-- Tab 3: Sample Details -->
+        <div id="tabSamples" class="tab-panel">
+          <div class="table-toolbar">
+            <h3 class="table-title">各生物学样本相对定量计算明细</h3>
+            <button type="button" class="btn btn-sm" id="btnExportSamplesCsv">导出样本明细 CSV</button>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table" id="sampleTable">
+              <thead>
+                <tr>
+                  <th>样本名</th>
+                  <th>分组</th>
+                  <th>目的基因</th>
+                  <th class="num">Mean Ct</th>
+                  <th class="num">内参 Mean Ct</th>
+                  <th class="num">ΔCt</th>
+                  <th class="num">ΔΔCt</th>
+                  <th class="num">相对表达量 (2⁻ΔΔCt)</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Tab 4: Technical Replicate QC -->
+        <div id="tabQc" class="tab-panel">
+          <div class="qc-toolbar">
+            <div class="qc-toolbar-group">
+              <label for="qcSdThreshold"><strong>Ct SD 预警阈值:</strong></label>
+              <select id="qcSdThreshold">
+                <option value="0.3">SD &gt; 0.3 (严格)</option>
+                <option value="0.5" selected>SD &gt; 0.5 (常规默认)</option>
+                <option value="0.8">SD &gt; 0.8 (宽松)</option>
+              </select>
+              <label class="checkbox-row" style="margin-top: 0;">
+                <input type="checkbox" id="qcOnlyIssues" /> 仅显示异常 / 单孔 / 已剔除行
+              </label>
+            </div>
+            <div class="qc-toolbar-group">
+              <span class="hint-text" id="qcExcludedSummary" style="margin-top: 0;">已手动剔除 0 孔</span>
+              <button type="button" class="btn btn-sm" id="btnResetExcluded">恢复全部剔除孔</button>
+            </div>
+          </div>
+
+          <!-- 96 / 384-well Plate Map (shown when Well / Well Position exists) -->
+          <div class="plate-box hidden" id="plateSection">
+            <div class="plate-header">
+              <div class="qc-toolbar-group">
+                <h3 class="table-title" style="margin: 0;">孔板交互视图 (点击数据孔可直接剔除 / 恢复)</h3>
+                <select id="plateFormatSelect">
+                  <option value="auto">自动识别板型</option>
+                  <option value="96">96 孔板 (8×12)</option>
+                  <option value="384">384 孔板 (16×24)</option>
+                </select>
+              </div>
+              <div class="plate-legend">
+                <span><i class="legend-dot" style="background:#d1fae5;border-color:#10b981;"></i>正常</span>
+                <span><i class="legend-dot" style="background:#fef3c7;border-color:#f59e0b;"></i>复孔 SD 超标</span>
+                <span><i class="legend-dot" style="background:#fee2e2;border-color:#ef4444;"></i>已剔除 / Omit</span>
+                <span><i class="legend-dot" style="background:#e0e7ff;border-color:#6366f1;"></i>NTC</span>
+                <span><i class="legend-dot" style="background:#f1f5f9;border-color:#94a3b8;"></i>Undetermined</span>
+              </div>
+            </div>
+            <div class="plate-scroll" id="plateGridWrap"></div>
+          </div>
+
+          <div class="table-toolbar">
+            <h3 class="table-title">技术复孔明细（点击任意复孔标签即可剔除或恢复，统计与作图实时重算）</h3>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table" id="qcTable">
+              <thead>
+                <tr>
+                  <th>样本名</th>
+                  <th>分组</th>
+                  <th>基因</th>
+                  <th class="num">有效复孔</th>
+                  <th>原始复孔 Ct（点击剔除/恢复）</th>
+                  <th class="num">Mean Ct</th>
+                  <th class="num">Ct SD</th>
+                  <th>状态</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="stats.js?v=5"></script>
+  <script src="parser.js?v=5"></script>
+  <script src="charts.js?v=5"></script>
+  <script src="app.js?v=5"></script>
+</body>
+</html>
